@@ -2,6 +2,8 @@
 
 A Discord bot that fetches quantum physics papers from ArXiv and posts them to your Discord server based on customizable criteria.
 
+Shout-out to [Sergey Hazanov](https://github.com/SergeyHazanov) who wrote the base for the code!
+
 ## Features
 
 - 🔍 **Automatic Paper Fetching**: Retrieves papers from ArXiv's quantum physics category
