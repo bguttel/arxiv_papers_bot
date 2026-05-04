@@ -1,0 +1,24 @@
+# Local settings and secrets
+my_criteria.json
+local_settings.env
+
+# Local project data
+last_published.json
+
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+*.pyc
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Editor directories
+.vscode/
+.idea/

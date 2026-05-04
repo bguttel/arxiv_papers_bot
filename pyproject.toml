@@ -1,9 +1,12 @@
 [project]
 name = "arxiv-papers-bot"
 version = "0.1.0"
-description = "Add your description here"
+description = "A Discord bot that fetches quantum physics papers from ArXiv and posts them based on customizable criteria"
 readme = "README.md"
 requires-python = ">=3.12"
+license = {text = "MIT"}
+authors = [{name = "Barkay Guttel", email = "bguttel@gmail.com"}, {name = "Sergey Hazanov"}]
+keywords = ["arxiv", "discord", "bot", "papers", "quantum-physics"]
 dependencies = [
     "dotenv>=0.9.9",
     "feedparser>=6.0.12",
