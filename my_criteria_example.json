@@ -1,0 +1,14 @@
+{
+    "authors": [
+        ["Einstein", 10],
+        ["Newton", 8],
+        ["Curie", 5]
+    ],
+    "good_keywords": [
+        ["quantum", 10]
+    ],
+    "bad_keywords": [
+        ["relativity", 8],
+        ["particle", 5]
+    ]
+}
