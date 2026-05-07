@@ -55,6 +55,11 @@ def prepare_papers_message() -> tuple[str, list]:
     current_date = datetime.datetime.today()
     papers = get_quant_ph_papers(current_date, days_back=7)
 
+    # Handle case where fetch failed (empty list)
+    if not papers:
+        message = f"**Failed to fetch papers from arXiv for {current_date.strftime('%a, %d %b %Y')}**"
+        return message, []
+
     new_flag = True
     if new_flag:
         papers, titles = filter_papers_by_paper_list(
@@ -97,6 +102,8 @@ async def send_papers_in_channel(ctx):
     message_parts = format_message(message, max_characters=MAX_CHARACTERS)
 
     channel = bot.get_channel(PAPERS_CHANNEL_ID)
+    if not channel:
+        raise Exception("Invalid discord channel.")
     for part in message_parts:
         await channel.send(part)
 

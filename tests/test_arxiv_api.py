@@ -49,6 +49,30 @@ def test_calculate_score_does_not_match_partial_word():
     assert score == 0
 
 
+def test_calculate_score_ignores_case():
+    score: int = calculate_score(
+        "This paper mentions Neural nets and NEUTRAL topics.",
+        [("neural", 3), ("neutral", 5)],
+    )
+    assert score == 8
+
+
+def test_get_paper_score_searches_title_and_abstract_for_keywords():
+    paper = DummyPaper(
+        title="Neutral networks in quantum systems",
+        summary="This abstract also contains the neutral keyword.",
+        authors=["Einstein"],
+        published="2026-04-14T00:00:00Z",
+        paper_id="http://arxiv.org/abs/1234.5678",
+    )
+    criteria = Criteria(good_keywords=[("neutral", 5)])
+
+    total, author_score, keyword_score = get_paper_score(paper, criteria)
+    assert author_score == 0
+    assert keyword_score == 10
+    assert total == 10
+
+
 def test_evironment_variables_and_my_criteria_loaded():
     load_my_criteria(json_file_name="my_criteria_example")
     load_environment_variables(environment_file_name="local_settings_example.env")
@@ -110,10 +134,12 @@ def test_get_quant_ph_papers_uses_arxiv_api(mock_get, mock_parse):
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.content = b"<xml></xml>"
+    mock_response.raise_for_status.return_value = None
     mock_get.return_value = mock_response
 
     mock_feed = MagicMock()
     mock_feed.entries = ["entry1", "entry2"]
+    mock_feed.bozo_exception = None
     mock_parse.return_value = mock_feed
 
     result = get_quant_ph_papers(datetime.datetime(2026, 4, 14), days_back=3)
@@ -146,3 +172,149 @@ def test_create_message_contains_star_for_high_score():
         [paper], [(20, 10, 10)], datetime.datetime(2026, 4, 14), threshold_star=15
     )
     assert ":star:" in message
+
+
+# --- Robustness Tests ---
+
+
+@patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_get_quant_ph_papers_handles_timeout(mock_get, mock_parse):
+    """Test that timeout exceptions are caught and empty list returned."""
+    import requests
+
+    mock_get.side_effect = requests.exceptions.Timeout()
+
+    result = get_quant_ph_papers(
+        datetime.datetime(2026, 4, 14), days_back=3, retries=1, timeout=5
+    )
+    assert result == []
+
+
+@patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_get_quant_ph_papers_handles_connection_error(mock_get, mock_parse):
+    """Test that connection errors are caught and empty list returned."""
+    import requests
+
+    mock_get.side_effect = requests.exceptions.ConnectionError()
+
+    result = get_quant_ph_papers(
+        datetime.datetime(2026, 4, 14), days_back=3, retries=1, timeout=5
+    )
+    assert result == []
+
+
+@patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_get_quant_ph_papers_handles_http_error(mock_get, mock_parse):
+    """Test that HTTP errors are caught and empty list returned."""
+    import requests
+
+    mock_response = MagicMock()
+    mock_response.status_code = 500
+    mock_response.raise_for_status.side_effect = requests.exceptions.HTTPError(
+        "500 Server Error"
+    )
+    mock_get.return_value = mock_response
+
+    result = get_quant_ph_papers(
+        datetime.datetime(2026, 4, 14), days_back=3, retries=1, timeout=5
+    )
+    assert result == []
+
+
+@patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_get_quant_ph_papers_handles_empty_entries(mock_get, mock_parse):
+    """Test that empty feeds are handled gracefully."""
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.content = b"<xml></xml>"
+    mock_response.raise_for_status.return_value = None
+    mock_get.return_value = mock_response
+
+    mock_feed = MagicMock()
+    mock_feed.entries = []
+    mock_feed.bozo_exception = None
+    mock_parse.return_value = mock_feed
+
+    result = get_quant_ph_papers(datetime.datetime(2026, 4, 14), days_back=3)
+    assert result == []
+
+
+@patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_get_quant_ph_papers_retries_on_timeout(mock_get, mock_parse):
+    """Test that retries work on transient failures."""
+    import requests
+
+    # First call fails, second call succeeds
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.content = b"<xml></xml>"
+    mock_response.raise_for_status.return_value = None
+    mock_get.side_effect = [requests.exceptions.Timeout(), mock_response]
+
+    mock_feed = MagicMock()
+    mock_feed.entries = ["entry1"]
+    mock_feed.bozo_exception = None
+    mock_parse.return_value = mock_feed
+
+    result = get_quant_ph_papers(
+        datetime.datetime(2026, 4, 14), days_back=3, retries=2, timeout=5
+    )
+    assert result == ["entry1"]
+    assert mock_get.call_count == 2
+
+
+@patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_get_specific_paper_handles_timeout(mock_get, mock_parse):
+    """Test that get_specific_paper handles timeout gracefully."""
+    import requests
+
+    mock_get.side_effect = requests.exceptions.Timeout()
+
+    result = get_specific_paper("2112.03923", retries=1, timeout=5)
+    assert result is None
+
+
+@patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_get_specific_paper_handles_empty_result(mock_get, mock_parse):
+    """Test that get_specific_paper returns None for empty results."""
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.content = b"<xml></xml>"
+    mock_response.raise_for_status.return_value = None
+    mock_get.return_value = mock_response
+
+    mock_feed = MagicMock()
+    mock_feed.entries = []
+    mock_feed.bozo_exception = None
+    mock_parse.return_value = mock_feed
+
+    result = get_specific_paper("invalid_id", timeout=5)
+    assert result is None
+
+
+@patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_get_specific_paper_returns_first_entry(mock_get, mock_parse):
+    """Test that get_specific_paper returns the first entry."""
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.content = b"<xml></xml>"
+    mock_response.raise_for_status.return_value = None
+    mock_get.return_value = mock_response
+
+    mock_feed = MagicMock()
+    mock_entry = MagicMock()
+    mock_entry.title = "Test Paper"
+    mock_feed.entries = [mock_entry]
+    mock_feed.bozo_exception = None
+    mock_parse.return_value = mock_feed
+
+    result = get_specific_paper("2112.03923")
+    assert result == mock_entry

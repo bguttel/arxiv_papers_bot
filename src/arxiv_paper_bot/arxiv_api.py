@@ -2,7 +2,9 @@
 
 import datetime
 import json
+import logging
 import re
+import time
 from pathlib import Path
 
 import feedparser
@@ -10,8 +12,24 @@ import requests
 
 from .utils import Criteria, get_last_published_json_path
 
+logger = logging.getLogger(__name__)
 
-def get_quant_ph_papers(date: datetime.datetime, days_back: int):
+
+def get_quant_ph_papers(
+    date: datetime.datetime, days_back: int, retries: int = 3, timeout: int = 10
+):
+    """
+    Fetch papers from arXiv for the quant-ph category.
+
+    Args:
+        date: The date to query around
+        days_back: Number of days back to query
+        retries: Number of retries on failure (default: 3)
+        timeout: Request timeout in seconds (default: 10)
+
+    Returns:
+        List of paper entries, or empty list on failure
+    """
     base_url = "http://export.arxiv.org/api/query?"
     start_date = date - datetime.timedelta(days=days_back)
     date_from = start_date.strftime("%Y%m%d") + "0000"
@@ -22,28 +40,109 @@ def get_quant_ph_papers(date: datetime.datetime, days_back: int):
     )
 
     url = base_url + query
-    response = requests.get(url, headers={"User-Agent": "quant-ph-fetcher"})
+    headers = {"User-Agent": "quant-ph-fetcher"}
 
-    if response.status_code == 200:
-        feed = feedparser.parse(response.content)
-        return feed.entries
+    for attempt in range(retries):
+        try:
+            response = requests.get(url, headers=headers, timeout=timeout)
+            response.raise_for_status()  # Raise exception for bad status codes
 
-    raise Exception(f"Error fetching data from arXiv API: {response.status_code}")
+            feed = feedparser.parse(response.content)
+            if hasattr(feed, "bozo_exception") and feed.bozo_exception:
+                logger.warning(
+                    f"Malformed feed on attempt {attempt + 1}: {feed.bozo_exception}"
+                )
+                if attempt < retries - 1:
+                    time.sleep(2**attempt)  # Exponential backoff
+                    continue
+                return []
+
+            return feed.entries if feed.entries else []
+
+        except requests.exceptions.Timeout:
+            logger.warning(f"Request timeout on attempt {attempt + 1}/{retries}")
+            if attempt < retries - 1:
+                time.sleep(2**attempt)
+                continue
+            return []
+        except requests.exceptions.ConnectionError as e:
+            logger.warning(f"Connection error on attempt {attempt + 1}/{retries}: {e}")
+            if attempt < retries - 1:
+                time.sleep(2**attempt)
+                continue
+            return []
+        except requests.exceptions.HTTPError as e:
+            status_code = e.response.status_code if e.response else "unknown"
+            logger.error(f"HTTP error: {status_code}")
+            return []
+        except Exception as e:
+            logger.error(f"Unexpected error fetching papers: {e}")
+            return []
+
+    return []
 
 
-def get_specific_paper(arxiv_id: str = "2112.03923"):
+def get_specific_paper(
+    arxiv_id: str = "2112.03923", retries: int = 3, timeout: int = 10
+):
+    """
+    Fetch a specific paper from arXiv by ID.
+
+    Args:
+        arxiv_id: The arXiv paper ID (e.g., "2112.03923")
+        retries: Number of retries on failure (default: 3)
+        timeout: Request timeout in seconds (default: 10)
+
+    Returns:
+        Paper entry if found, or None on failure
+    """
     base_url = "http://export.arxiv.org/api/query?"
-
-    # Use id_list instead of search_query for specific papers
     query = f"id_list={arxiv_id}"
-
     url = base_url + query
-    response = requests.get(url, headers={"User-Agent": "quant-ph-fetcher"})
+    headers = {"User-Agent": "quant-ph-fetcher"}
 
-    if response.status_code == 200:
-        feed = feedparser.parse(response.content)
-        # Returns a list, but for a single ID it will contain one entry
-        return feed.entries[0] if feed.entries else None
+    for attempt in range(retries):
+        try:
+            response = requests.get(url, headers=headers, timeout=timeout)
+            response.raise_for_status()
+
+            feed = feedparser.parse(response.content)
+            if hasattr(feed, "bozo_exception") and feed.bozo_exception:
+                logger.warning(
+                    f"Malformed feed on attempt {attempt + 1}: {feed.bozo_exception}"
+                )
+                if attempt < retries - 1:
+                    time.sleep(2**attempt)
+                    continue
+                return None
+
+            if feed.entries:
+                return feed.entries[0]
+            else:
+                logger.warning(f"No entries found for arxiv_id: {arxiv_id}")
+                return None
+
+        except requests.exceptions.Timeout:
+            logger.warning(f"Request timeout on attempt {attempt + 1}/{retries}")
+            if attempt < retries - 1:
+                time.sleep(2**attempt)
+                continue
+            return None
+        except requests.exceptions.ConnectionError as e:
+            logger.warning(f"Connection error on attempt {attempt + 1}/{retries}: {e}")
+            if attempt < retries - 1:
+                time.sleep(2**attempt)
+                continue
+            return None
+        except requests.exceptions.HTTPError as e:
+            status_code = e.response.status_code if e.response else "unknown"
+            logger.error(f"HTTP error: {status_code}")
+            return None
+        except Exception as e:
+            logger.error(f"Unexpected error fetching paper {arxiv_id}: {e}")
+            return None
+
+    return None
 
 
 def filter_papers_by_most_recent_date(papers):
