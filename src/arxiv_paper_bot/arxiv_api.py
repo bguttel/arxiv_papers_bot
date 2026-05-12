@@ -83,7 +83,7 @@ def get_quant_ph_papers(
 
 
 def get_specific_paper(
-    arxiv_id: str = "2112.03923", retries: int = 3, timeout: int = 10
+    arxiv_id: str = "2112.03923", retries: int = 3, timeout: float = 10.0
 ):
     """
     Fetch a specific paper from arXiv by ID.
@@ -125,7 +125,7 @@ def get_specific_paper(
         except requests.exceptions.Timeout:
             logger.warning(f"Request timeout on attempt {attempt + 1}/{retries}")
             if attempt < retries - 1:
-                time.sleep(2**attempt)
+                timeout *= 2  # Exponential backoff
                 continue
             return None
         except requests.exceptions.ConnectionError as e:
