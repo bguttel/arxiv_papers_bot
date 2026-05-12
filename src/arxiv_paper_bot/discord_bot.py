@@ -124,7 +124,7 @@ async def send_papers_daily():
             raise Exception("Invalid discord channel.")
 
         message, relevant_papers = prepare_papers_message()
-        message_parts = format_message(message)
+        message_parts = format_message(message, max_characters=MAX_CHARACTERS)
 
         for part in message_parts:
             await channel.send(part)
