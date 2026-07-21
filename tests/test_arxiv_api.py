@@ -4,6 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+import requests
 
 from arxiv_paper_bot.utils import load_environment_variables, load_my_criteria, Criteria
 from arxiv_paper_bot.arxiv_api import (
@@ -143,15 +144,16 @@ def test_get_quant_ph_papers_uses_arxiv_api(mock_get, mock_parse):
     mock_parse.return_value = mock_feed
 
     result = get_quant_ph_papers(datetime.datetime(2026, 4, 14), days_back=3)
-    assert result == ["entry1", "entry2"]
+    assert result == (["entry1", "entry2"], None)
     mock_get.assert_called_once()
     mock_parse.assert_called_once_with(mock_response.content)
 
 
 def test_fetch_arxiv_papers_integration():
-    result = get_quant_ph_papers(datetime.datetime.now(), days_back=3)
-    assert result
-    assert hasattr(result[0], "title")
+    entries, err = get_quant_ph_papers(datetime.datetime.now(), days_back=3)
+    assert entries
+    first = entries[0]
+    assert hasattr(first, "title") or ("title" in first)
 
 
 def test_scoring_of_real_paper():
@@ -181,35 +183,32 @@ def test_create_message_contains_star_for_high_score():
 @patch("arxiv_paper_bot.arxiv_api.requests.get")
 def test_get_quant_ph_papers_handles_timeout(mock_get, mock_parse):
     """Test that timeout exceptions are caught and empty list returned."""
-    import requests
 
     mock_get.side_effect = requests.exceptions.Timeout()
 
     result = get_quant_ph_papers(
         datetime.datetime(2026, 4, 14), days_back=3, retries=1, timeout=5
     )
-    assert result == []
+    assert result[0] == []
 
 
 @patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
 @patch("arxiv_paper_bot.arxiv_api.requests.get")
 def test_get_quant_ph_papers_handles_connection_error(mock_get, mock_parse):
     """Test that connection errors are caught and empty list returned."""
-    import requests
 
     mock_get.side_effect = requests.exceptions.ConnectionError()
 
     result = get_quant_ph_papers(
         datetime.datetime(2026, 4, 14), days_back=3, retries=1, timeout=5
     )
-    assert result == []
+    assert result[0] == []
 
 
 @patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
 @patch("arxiv_paper_bot.arxiv_api.requests.get")
 def test_get_quant_ph_papers_handles_http_error(mock_get, mock_parse):
     """Test that HTTP errors are caught and empty list returned."""
-    import requests
 
     mock_response = MagicMock()
     mock_response.status_code = 500
@@ -221,7 +220,7 @@ def test_get_quant_ph_papers_handles_http_error(mock_get, mock_parse):
     result = get_quant_ph_papers(
         datetime.datetime(2026, 4, 14), days_back=3, retries=1, timeout=5
     )
-    assert result == []
+    assert result[0] == []
 
 
 @patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
@@ -240,14 +239,13 @@ def test_get_quant_ph_papers_handles_empty_entries(mock_get, mock_parse):
     mock_parse.return_value = mock_feed
 
     result = get_quant_ph_papers(datetime.datetime(2026, 4, 14), days_back=3)
-    assert result == []
+    assert result == ([], None)
 
 
 @patch("arxiv_paper_bot.arxiv_api.feedparser.parse")
 @patch("arxiv_paper_bot.arxiv_api.requests.get")
 def test_get_quant_ph_papers_retries_on_timeout(mock_get, mock_parse):
     """Test that retries work on transient failures."""
-    import requests
 
     # First call fails, second call succeeds
     mock_response = MagicMock()
@@ -264,7 +262,7 @@ def test_get_quant_ph_papers_retries_on_timeout(mock_get, mock_parse):
     result = get_quant_ph_papers(
         datetime.datetime(2026, 4, 14), days_back=3, retries=2, timeout=5
     )
-    assert result == ["entry1"]
+    assert result == (["entry1"], None)
     assert mock_get.call_count == 2
 
 
@@ -272,7 +270,6 @@ def test_get_quant_ph_papers_retries_on_timeout(mock_get, mock_parse):
 @patch("arxiv_paper_bot.arxiv_api.requests.get")
 def test_get_specific_paper_handles_timeout(mock_get, mock_parse):
     """Test that get_specific_paper handles timeout gracefully."""
-    import requests
 
     mock_get.side_effect = requests.exceptions.Timeout()
 
