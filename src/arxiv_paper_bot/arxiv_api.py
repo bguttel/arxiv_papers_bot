@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 def get_quant_ph_papers(
     date: datetime.datetime, days_back: int, retries: int = 3, timeout: int = 10
-):
+) -> tuple[list[feedparser.FeedParserDict], str | None]:
     """
     Fetch papers from arXiv for the quant-ph category.
 
@@ -28,9 +28,9 @@ def get_quant_ph_papers(
         timeout: Request timeout in seconds (default: 10)
 
     Returns:
-        List of paper entries, or empty list on failure
+        Tuple of (List of paper entries, Error message or None)
     """
-    base_url = "http://export.arxiv.org/api/query?"
+    base_url = "https://export.arxiv.org/api/query?"
     start_date = date - datetime.timedelta(days=days_back)
     date_from = start_date.strftime("%Y%m%d") + "0000"
     date_to = date.strftime("%Y%m%d") + "2359"
@@ -40,7 +40,7 @@ def get_quant_ph_papers(
     )
 
     url = base_url + query
-    headers = {"User-Agent": "quant-ph-fetcher"}
+    headers = {"User-Agent": "arxiv_papers_bot/1.0"}
 
     for attempt in range(retries):
         try:
@@ -55,31 +55,34 @@ def get_quant_ph_papers(
                 if attempt < retries - 1:
                     time.sleep(2**attempt)  # Exponential backoff
                     continue
-                return []
+                return ([], f"Malformed feed: {feed.bozo_exception}")
 
-            return feed.entries if feed.entries else []
+            return (feed.entries, None) if feed.entries else ([], None)
 
         except requests.exceptions.Timeout:
             logger.warning(f"Request timeout on attempt {attempt + 1}/{retries}")
             if attempt < retries - 1:
                 time.sleep(2**attempt)
                 continue
-            return []
+            return ([], "Request timed out after multiple attempts")
         except requests.exceptions.ConnectionError as e:
             logger.warning(f"Connection error on attempt {attempt + 1}/{retries}: {e}")
             if attempt < retries - 1:
                 time.sleep(2**attempt)
                 continue
-            return []
+            return ([], "Connection error after multiple attempts")
         except requests.exceptions.HTTPError as e:
             status_code = e.response.status_code if e.response else "unknown"
-            logger.error(f"HTTP error: {status_code}")
-            return []
+            logger.error(f"HTTP error {status_code}: {e}")
+            if status_code in {429, 500, 502, 503, 504} and attempt < retries - 1:
+                time.sleep(2**attempt)
+                continue
+            return ([], f"HTTP error {status_code} after multiple attempts")
         except Exception as e:
             logger.error(f"Unexpected error fetching papers: {e}")
-            return []
+            return ([], f"Unexpected error: {e}")
 
-    return []
+    return ([], "Failed to fetch papers after multiple attempts")
 
 
 def get_specific_paper(
@@ -96,10 +99,10 @@ def get_specific_paper(
     Returns:
         Paper entry if found, or None on failure
     """
-    base_url = "http://export.arxiv.org/api/query?"
+    base_url = "https://export.arxiv.org/api/query?"
     query = f"id_list={arxiv_id}"
     url = base_url + query
-    headers = {"User-Agent": "quant-ph-fetcher"}
+    headers = {"User-Agent": "arxiv_papers_bot/1.0"}
 
     for attempt in range(retries):
         try:
@@ -136,7 +139,10 @@ def get_specific_paper(
             return None
         except requests.exceptions.HTTPError as e:
             status_code = e.response.status_code if e.response else "unknown"
-            logger.error(f"HTTP error: {status_code}")
+            logger.error(f"HTTP error {status_code}: {e}")
+            if status_code in {429, 500, 502, 503, 504} and attempt < retries - 1:
+                time.sleep(2**attempt)
+                continue
             return None
         except Exception as e:
             logger.error(f"Unexpected error fetching paper {arxiv_id}: {e}")
@@ -166,7 +172,7 @@ def calculate_score(
     score = 0
     for keyword, keyword_score in keywords:
         if re.search(r"\b" + re.escape(keyword) + r"\b", text, flags=re.IGNORECASE):
-            score += -keyword_score if is_bad else keyword_score
+            score += (-keyword_score if is_bad else keyword_score)
     return score
 
 
