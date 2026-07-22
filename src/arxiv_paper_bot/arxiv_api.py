@@ -172,7 +172,7 @@ def calculate_score(
     score = 0
     for keyword, keyword_score in keywords:
         if re.search(r"\b" + re.escape(keyword) + r"\b", text, flags=re.IGNORECASE):
-            score += (-keyword_score if is_bad else keyword_score)
+            score += -keyword_score if is_bad else keyword_score
     return score
 
 

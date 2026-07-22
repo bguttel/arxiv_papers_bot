@@ -64,7 +64,8 @@ def prepare_papers_message() -> tuple[str, list, str | None]:
     if not papers:
         message = (
             f"**Failed to fetch papers from arXiv for {current_date.strftime('%a, %d %b %Y')}.**"
-            + "\n" + f"**Error: {error_message}**"
+            + "\n"
+            + f"**Error: {error_message}**"
         )
         return message, [], error_message
 
@@ -231,10 +232,14 @@ async def time_until_papers(ctx):
     formatted_time = format_time_delta(time_until_next_send)
     day_name = next_send.strftime("%A")
 
-    await ctx.reply(f"Next papers sending in **{formatted_time}** on **{day_name}** at **{next_send.strftime('%H:%M')}**")
+    await ctx.reply(
+        f"Next papers sending in **{formatted_time}** on **{day_name}** at **{next_send.strftime('%H:%M')}**"
+    )
 
 
-@bot.hybrid_command(name="get_score", description="Get score for an arXiv ID (format e.g. 2112.03923)")
+@bot.hybrid_command(
+    name="get_score", description="Get score for an arXiv ID (format e.g. 2112.03923)"
+)
 async def get_score(ctx, arxiv_id: str):
     """Reply with the score for a given arXiv id."""
     await ctx.defer()
@@ -250,7 +255,9 @@ async def get_score(ctx, arxiv_id: str):
         return
 
     total, author_score, keyword_score = get_paper_score(paper, my_criteria)
-    await ctx.reply(f"Score for {arxiv_id}: {total} (author: {author_score}, keywords: {keyword_score})")
+    await ctx.reply(
+        f"Score for {arxiv_id}: {total} (author: {author_score}, keywords: {keyword_score})"
+    )
 
 
 if __name__ == "__main__":
