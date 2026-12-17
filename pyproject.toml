@@ -20,8 +20,11 @@ dev = [
     "ty>=0.0.34",
 ]
 discord = [
-    "discord>=2.3.2",
+    "discord.py>=2.3.2",
 ]
+
+[tool.uv]
+default-groups = ["dev", "discord"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

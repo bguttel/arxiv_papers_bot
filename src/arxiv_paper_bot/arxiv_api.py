@@ -72,7 +72,9 @@ def get_quant_ph_papers(
                 continue
             return ([], "Connection error after multiple attempts")
         except requests.exceptions.HTTPError as e:
-            status_code = e.response.status_code if e.response else "unknown"
+            status_code = (
+                e.response.status_code if e.response is not None else "unknown"
+            )
             logger.error(f"HTTP error {status_code}: {e}")
             if status_code in {429, 500, 502, 503, 504} and attempt < retries - 1:
                 time.sleep(2**attempt)
@@ -138,7 +140,9 @@ def get_specific_paper(
                 continue
             return None
         except requests.exceptions.HTTPError as e:
-            status_code = e.response.status_code if e.response else "unknown"
+            status_code = (
+                e.response.status_code if e.response is not None else "unknown"
+            )
             logger.error(f"HTTP error {status_code}: {e}")
             if status_code in {429, 500, 502, 503, 504} and attempt < retries - 1:
                 time.sleep(2**attempt)
@@ -200,10 +204,10 @@ def filter_papers_by_score(papers, criteria: Criteria, threshold_score: int):
     scores = []
 
     for paper in papers:
-        total_score, _, _ = get_paper_score(paper, criteria)
-        if total_score > threshold_score:
+        score = get_paper_score(paper, criteria)
+        if score[0] > threshold_score:
             filtered_papers.append(paper)
-            scores.append(get_paper_score(paper, criteria))
+            scores.append(score)
 
     return filtered_papers, scores
 

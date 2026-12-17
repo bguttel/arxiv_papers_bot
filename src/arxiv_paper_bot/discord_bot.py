@@ -29,7 +29,9 @@ from .utils import (
 load_environment_variables()
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", default="")
 PAPERS_CHANNEL_ID = int(os.getenv("PAPERS_CHANNEL_ID", default=""))
-DISCORD_PUBLISH_HOUR = int(os.getenv("PUBLISH_HOUR", default=""))
+DISCORD_PUBLISH_HOUR = int(
+    os.getenv("PUBLISH_HOUR", os.getenv("DISCORD_PUBLISH_HOUR", ""))
+)
 TRIGGER_COMMAND = os.getenv("TRIGGER_COMMAND", default="")
 THRESHOLD_SCORE = int(os.getenv("THRESHOLD_SCORE", default=""))
 THRESHOLD_STAR = int(os.getenv("THRESHOLD_STAR", default=""))
@@ -45,23 +47,34 @@ logger = logging.getLogger(__name__)
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 
+# Keep filtering, posting and updating publication history in order.
+publication_lock = asyncio.Lock()
+
+
+@bot.event
+async def setup_hook():
+    # Called once per login. READY may be dispatched again after a reconnect.
+    try:
+        synced = await bot.tree.sync()
+        print(f"Synced {len(synced)} command(s)")
+    except (discord.HTTPException, OSError):
+        logger.exception(
+            "Could not sync slash commands. Continuing with scheduled posts."
+        )
+
+    send_papers_daily.start()
+
+
 @bot.event
 async def on_ready():
     print(f"We have logged in as {bot.user}")
-
-    # Sync all slash commands globally
-    synced = await bot.tree.sync()
-    print(f"Synced {len(synced)} command(s)")
-
-    send_papers_daily.start()
 
 
 def prepare_papers_message() -> tuple[str, list, str | None]:
     current_date = datetime.datetime.today()
     papers, error_message = get_quant_ph_papers(current_date, days_back=7)
 
-    # Handle case where fetch failed (empty list)
-    if not papers:
+    if error_message:
         message = (
             f"**Failed to fetch papers from arXiv for {current_date.strftime('%a, %d %b %Y')}.**"
             + "\n"
@@ -69,11 +82,9 @@ def prepare_papers_message() -> tuple[str, list, str | None]:
         )
         return message, [], error_message
 
-    new_flag = True
-    if new_flag:
-        papers, titles = filter_papers_by_paper_list(
-            papers=papers, json_file=get_last_published_json_path()
-        )
+    papers, _ = filter_papers_by_paper_list(
+        papers=papers, json_file=get_last_published_json_path()
+    )
 
     relevant_papers, scores = filter_papers_by_score(
         papers=papers,
@@ -97,7 +108,8 @@ def prepare_papers_message() -> tuple[str, list, str | None]:
 @bot.hybrid_command(description="Reply with papers that match the criteria")
 async def get_papers(ctx):
     await ctx.defer()
-    message, _, _ = prepare_papers_message()
+    async with publication_lock:
+        message, _, _ = await asyncio.to_thread(prepare_papers_message)
     message_parts = format_message(message, max_characters=MAX_CHARACTERS)
 
     for part in message_parts:
@@ -106,82 +118,58 @@ async def get_papers(ctx):
 
 @bot.hybrid_command(description="Send papers that match the criteria in papers channel")
 async def send_papers_in_channel(ctx):
-    await ctx.defer()
-    message, relevant_papers, error_message = prepare_papers_message()
-    # If fetch failed, inform the command invoker only and do not post the error in channel
-    if error_message:
-        await ctx.reply(f"Failed to fetch papers from arXiv: {error_message}")
-        return
-    message_parts = format_message(message, max_characters=MAX_CHARACTERS)
-
-    channel = bot.get_channel(PAPERS_CHANNEL_ID)
-    if not channel:
-        await ctx.reply("Invalid discord channel.")
-        return
-
+    await ctx.defer(ephemeral=True)
     try:
-        if relevant_papers:  # Only send a message if there are relevant papers to avoid spamming the channel with "no papers" messages
-            for part in message_parts:
-                await channel.send(part)
-    except Exception as e:
-        # Log locally and inform the command invoker only; do not post the error in the channel
-        logger.error(f"Failed to send papers to channel {PAPERS_CHANNEL_ID}: {e}")
-        await ctx.reply(f"Failed to send papers to channel: {e}")
-        return
+        result = await publish_papers()
+    except Exception:
+        logger.exception("Manual publication failed for channel %s", PAPERS_CHANNEL_ID)
+        result = "Paper publication failed. Check the bot logs."
+    await ctx.reply(result, ephemeral=True)
 
-    write_last_published(relevant_papers)
-    remove_entries_older_than_days(days_ago=21)
+
+async def publish_papers() -> str:
+    async with publication_lock:
+        channel = bot.get_channel(PAPERS_CHANNEL_ID)
+        if channel is None:
+            raise RuntimeError(f"Discord channel {PAPERS_CHANNEL_ID} is unavailable")
+
+        # requests, retry sleeps, feed parsing and file access are synchronous.
+        message, papers, error = await asyncio.to_thread(prepare_papers_message)
+        if error:
+            logger.error("Skipping publication due to fetch error: %s", error)
+            return f"Failed to fetch papers from arXiv: {error}"
+
+        if papers:
+            for part in format_message(message, max_characters=MAX_CHARACTERS):
+                await channel.send(part)
+            await asyncio.to_thread(write_last_published, papers)
+
+        await asyncio.to_thread(remove_entries_older_than_days, days_ago=21)
+        return (
+            f"Published {len(papers)} papers." if papers else "No new relevant papers."
+        )
 
 
 @tasks.loop(hours=24)
 async def send_papers_daily():
-    print("Got into the send_papers_daily function")
-    now = datetime.datetime.now()
-    weekday = now.weekday()
+    if datetime.datetime.now().weekday() >= 5:
+        return
 
-    if weekday < 5:
-        print(f"valid weekday ({weekday}).")
-        channel = bot.get_channel(PAPERS_CHANNEL_ID)
-        if not channel:
-            raise Exception("Invalid discord channel.")
-
-        message, relevant_papers, error_message = prepare_papers_message()
-        if error_message:
-            logger.error(f"Skipping scheduled send due to fetch error: {error_message}")
-            return
-        message_parts = format_message(message, max_characters=MAX_CHARACTERS)
-
-        if relevant_papers:  # Only send a message if there are relevant papers to avoid spamming the channel with "no papers" messages
-            for part in message_parts:
-                await channel.send(part)
-
-        write_last_published(relevant_papers)
-        remove_entries_older_than_days(days_ago=21)
-    else:
-        print(f"invalid weekday ({weekday}).")
+    try:
+        await bot.wait_until_ready()
+        await publish_papers()
+    except Exception:
+        # Retrying a partially sent batch could duplicate posts.
+        logger.exception(
+            "Scheduled publication failed for channel %s", PAPERS_CHANNEL_ID
+        )
 
 
 @send_papers_daily.before_loop
 async def before_send_papers_daily():
-    # Ensure the bot is fully ready and caches populated before scheduling
     await bot.wait_until_ready()
-
-    now = datetime.datetime.now()
-    next_send = now.replace(
-        hour=DISCORD_PUBLISH_HOUR, minute=0, second=0, microsecond=0
-    )
-
-    if now.hour >= DISCORD_PUBLISH_HOUR:
-        next_send += datetime.timedelta(days=1)
-
-    while next_send.weekday() >= 5:
-        next_send += datetime.timedelta(days=1)
-
-    time_until_next_send = (next_send - now).total_seconds()
-    print(
-        f"Next paper sending in {time_until_next_send / 60:.0f} mins ({time_until_next_send / 60 / 60:.1f} hours)."
-    )
-    await asyncio.sleep(time_until_next_send)
+    next_send = calculate_next_send_time()
+    await asyncio.sleep((next_send - datetime.datetime.now()).total_seconds())
 
 
 @bot.hybrid_command(description="ping-pong")
@@ -244,7 +232,7 @@ async def get_score(ctx, arxiv_id: str):
     """Reply with the score for a given arXiv id."""
     await ctx.defer()
     try:
-        paper = get_specific_paper(arxiv_id)
+        paper = await asyncio.to_thread(get_specific_paper, arxiv_id)
     except Exception as e:
         logger.error(f"Error fetching arXiv id {arxiv_id}: {e}")
         await ctx.reply(f"Error fetching arXiv id {arxiv_id}: {e}")

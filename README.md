@@ -46,12 +46,22 @@ cp my_criteria_example.json my_criteria.json
 5. Edit `local_settings.env` with your Discord token and settings
 6. Edit `my_criteria.json` to customize your paper filtering preferences
 
+### Run the bot
+
+Enable the Message Content intent for the bot in Discord's Developer Portal. From the repository root, run
+
+```bash
+uv run python -m src.arxiv_paper_bot.discord_bot
+```
+
+The bot posts on weekdays using the host machine's local time. Use `/ping` to check responsiveness during a fetch and `/time_until_papers` to check the schedule.
+
 ## Configuration
 
 ### Environment Variables (`local_settings.env`)
 - `DISCORD_TOKEN`: Your Discord bot token
 - `PAPERS_CHANNEL_ID`: The Discord channel ID where papers will be posted
-- `PUBLISH_HOUR`: Hour of the day to publish papers (24-hour format, 0-23)
+- `PUBLISH_HOUR`: Local hour to publish papers (0–23). The example uses `DISCORD_PUBLISH_HOUR`, which is also accepted. `PUBLISH_HOUR` takes priority.
 - `TRIGGER_COMMAND`: Command to manually trigger paper fetching
 - `THRESHOLD_SCORE`: Minimum score for papers to be included
 - `THRESHOLD_STAR`: Minimum star rating threshold

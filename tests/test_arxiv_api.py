@@ -315,3 +315,16 @@ def test_get_specific_paper_returns_first_entry(mock_get, mock_parse):
 
     result = get_specific_paper("2112.03923")
     assert result == mock_entry
+
+
+@patch("arxiv_paper_bot.arxiv_api.time.sleep")
+@patch("arxiv_paper_bot.arxiv_api.requests.get")
+def test_retry_on_service_unavailable(mock_get, sleep):
+    unavailable = requests.Response()
+    unavailable.status_code = 503
+    mock_get.return_value = unavailable
+
+    _, error = get_quant_ph_papers(datetime.datetime.now(), days_back=3, retries=2)
+    assert "503" in error
+    assert mock_get.call_count == 2
+    sleep.assert_called_once_with(1)
